@@ -5,6 +5,7 @@ gives one address first and then 127.0.0.1 with a TTL of 0.
 """
 
 import socket
+import struct
 import threading
 
 from . import LAB_HOSTNAME, LOOPBACK, require_loopback
@@ -58,8 +59,11 @@ class RebindResponder:
         name, qtype, qclass = query["questions"][0]
         if qclass != dnsmsg.CLASS_IN:
             return dnsmsg.build_response(query, rcode=dnsmsg.RCODE_NOTIMP)
-        rcode, answers = self.answer(name, qtype)
-        return dnsmsg.build_response(query, answers, rcode)
+        try:
+            rcode, answers = self.answer(name, qtype)
+            return dnsmsg.build_response(query, answers, rcode)
+        except (dnsmsg.DNSError, UnicodeError, ValueError, struct.error):
+            return None
 
 
 class RebindDNSServer:
@@ -93,15 +97,15 @@ class RebindDNSServer:
                 continue
             except OSError:
                 return
-            response = self.responder.handle(packet)
-            if response is not None:
-                self._sock.sendto(response, addr)
-                try:
+            try:
+                response = self.responder.handle(packet)
+                if response is not None:
+                    self._sock.sendto(response, addr)
                     reply = dnsmsg.parse_response(response)
                     asked = dnsmsg.parse_query(packet)["questions"][0][0]
                     self.log.append((asked, reply["rcode"], [(a["ip"], a["ttl"]) for a in reply["answers"]]))
-                except dnsmsg.DNSError:
-                    pass
+            except Exception:  # one bad packet must never stop the loop
+                continue
 
     def __enter__(self):
         return self.start()
