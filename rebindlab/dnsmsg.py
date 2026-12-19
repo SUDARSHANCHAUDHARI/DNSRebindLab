@@ -81,7 +81,10 @@ def decode_name(data, offset):
         total += length + 1
         if total > MAX_NAME:
             raise DNSError("name too long")
-        labels.append(data[offset:offset + length].decode("ascii", errors="replace"))
+        raw = data[offset:offset + length]
+        if any(byte > 0x7F or byte == 0x2E for byte in raw):
+            raise DNSError("label has a non-ASCII byte or a dot")
+        labels.append(raw.decode("ascii"))
         offset += length
     return ".".join(labels), (end if end is not None else offset)
 

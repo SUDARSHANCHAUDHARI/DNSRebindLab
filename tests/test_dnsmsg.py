@@ -40,6 +40,11 @@ class NameTests(unittest.TestCase):
         with self.assertRaises(dnsmsg.DNSError):
             dnsmsg.decode_name(b"\xc0\x00", 0)
 
+    def test_label_with_a_dot_or_non_ascii_byte_is_rejected(self):
+        for bad in (b"\x03a.b\x00", b"\x02\xff\xfe\x00", b"\x01\x80\x00"):
+            with self.assertRaises(dnsmsg.DNSError, msg=repr(bad)):
+                dnsmsg.decode_name(bad, 0)
+
     def test_truncated_names_are_rejected(self):
         for bad in (b"", b"\x05ab", b"\x03abc", b"\xc0"):
             with self.assertRaises(dnsmsg.DNSError, msg=repr(bad)):
@@ -125,6 +130,52 @@ class ResponderTests(unittest.TestCase):
 
     def test_handle_ignores_garbage(self):
         self.assertIsNone(RebindResponder().handle(b"junk"))
+
+
+class BadPacketTests(unittest.TestCase):
+    def packet(self, name_bytes):
+        return struct.pack("!HHHHHH", 1, 0x0100, 1, 0, 0, 0) + name_bytes + struct.pack("!HH", 1, 1)
+
+    def test_handle_survives_unencodable_names(self):
+        responder = RebindResponder()
+        for name_bytes in (b"\x03a.b\x00", b"\x01\xff\x00", b"\x04lab\xe9\x00"):
+            self.assertIsNone(responder.handle(self.packet(name_bytes)), repr(name_bytes))
+
+    def test_server_keeps_answering_after_bad_packets(self):
+        with RebindDNSServer(port=0) as server:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(2)
+            try:
+                for name_bytes in (b"\x03a.b\x00", b"\x01\xff\x00"):
+                    sock.sendto(self.packet(name_bytes), ("127.0.0.1", server.port))
+                sock.sendto(dnsmsg.build_query(LAB_HOSTNAME), ("127.0.0.1", server.port))
+                reply = dnsmsg.parse_response(sock.recvfrom(512)[0])
+            finally:
+                sock.close()
+            self.assertEqual(reply["answers"][0]["ip"], ATTACKER_IP)
+            self.assertTrue(server._thread.is_alive())
+
+    def test_loop_survives_an_exception_in_the_responder(self):
+        class Boom(RebindResponder):
+            calls = 0
+
+            def handle(self, packet):
+                Boom.calls += 1
+                if Boom.calls == 1:
+                    raise RuntimeError("boom")
+                return super().handle(packet)
+
+        with RebindDNSServer(port=0, responder=Boom()) as server:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(2)
+            try:
+                sock.sendto(dnsmsg.build_query(LAB_HOSTNAME), ("127.0.0.1", server.port))
+                sock.sendto(dnsmsg.build_query(LAB_HOSTNAME), ("127.0.0.1", server.port))
+                reply = dnsmsg.parse_response(sock.recvfrom(512)[0])
+            finally:
+                sock.close()
+            self.assertEqual(reply["rcode"], dnsmsg.RCODE_OK)
+            self.assertTrue(server._thread.is_alive())
 
 
 class LoopbackGuardTests(unittest.TestCase):
