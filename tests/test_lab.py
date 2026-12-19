@@ -89,5 +89,61 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(RebindResponder().answer("example.org", 1)[1], [])
 
 
+class CliTests(unittest.TestCase):
+    def test_bad_ports_are_argparse_errors(self):
+        for port in ("-1", "65536", "99999", "abc"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                lab.build_parser().parse_args(["dns", "--port", port])
+            self.assertEqual(cm.exception.code, 2, port)
+
+    def test_valid_ports_are_accepted(self):
+        for port in ("0", "5380", "65535"):
+            self.assertEqual(lab.build_parser().parse_args(["victim", "--port", port]).port, int(port))
+
+    def test_port_in_use_names_the_port_and_exits_1(self):
+        import socket
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        blocker.bind(("127.0.0.1", 0))
+        port = blocker.getsockname()[1]
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = lab.main(["dns", "--port", str(port)])
+        finally:
+            blocker.close()
+        self.assertEqual(code, 1)
+        self.assertIn("already in use", err.getvalue())
+        self.assertIn("port %d on 127.0.0.1" % port, err.getvalue())
+
+    def test_ctrl_c_during_a_command_exits_130(self):
+        def interrupted(_args):
+            raise KeyboardInterrupt
+        original = lab.cmd_demo
+        parser_args = ["demo"]
+        err = io.StringIO()
+        try:
+            lab.cmd_demo = interrupted
+            # build_parser binds cmd_demo at call time, so patching the module attribute is enough
+            with contextlib.redirect_stderr(err):
+                code = lab.main(parser_args)
+        finally:
+            lab.cmd_demo = original
+        self.assertEqual(code, 130)
+        self.assertIn("interrupted", err.getvalue())
+
+    def test_version_flag(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+            lab.main(["--version"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertIn(lab.VERSION, out.getvalue())
+
+    def test_demo_twice_in_a_row_gives_the_same_result(self):
+        first, ok_first = lab.run_demo(out=lambda _line: None)
+        second, ok_second = lab.run_demo(out=lambda _line: None)
+        self.assertTrue(ok_first and ok_second)
+        self.assertEqual([r["leaked"] for r in first], [r["leaked"] for r in second])
+
+
 if __name__ == "__main__":
     unittest.main()

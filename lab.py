@@ -10,6 +10,7 @@ Everything binds to 127.0.0.1. There is no option to change that.
 """
 
 import argparse
+import errno
 import functools
 import http.server
 import sys
@@ -22,6 +23,7 @@ from rebindlab.browser import Refused, SimBrowser
 from rebindlab.dnsserver import RebindDNSServer
 from rebindlab.victim import Defenses, VictimServer
 
+VERSION = "1.0.0"
 ROOT = Path(__file__).resolve().parent
 ATTACKER_PORT = 8082
 DEMO_TOKEN = "lab-token-1234"
@@ -129,20 +131,31 @@ def cmd_attacker(args):
     return 0
 
 
+def port_number(text):
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("invalid port %r" % text)
+    if not 0 <= value <= 65535:
+        raise argparse.ArgumentTypeError("port must be 0-65535, got %d" % value)
+    return value
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description="Local-only DNS rebinding lab. Binds to 127.0.0.1 only.")
+    parser.add_argument("--version", action="version", version="dnsrebindlab " + VERSION)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("demo", help="scripted attack, without and with defenses").set_defaults(func=cmd_demo)
     dns = sub.add_parser("dns", help="run the rebinding DNS server")
-    dns.add_argument("--port", type=int, default=dnsserver.DEFAULT_PORT)
+    dns.add_argument("--port", type=port_number, default=dnsserver.DEFAULT_PORT)
     dns.set_defaults(func=cmd_dns)
     vic = sub.add_parser("victim", help="run the victim HTTP service")
-    vic.add_argument("--port", type=int, default=victim.DEFAULT_PORT)
+    vic.add_argument("--port", type=port_number, default=victim.DEFAULT_PORT)
     vic.add_argument("--host-check", action="store_true", help="only accept Host: 127.0.0.1 or localhost")
     vic.add_argument("--token", help="require 'Authorization: Bearer <token>'")
     vic.set_defaults(func=cmd_victim)
     att = sub.add_parser("attacker", help="serve the attacker explainer page")
-    att.add_argument("--port", type=int, default=ATTACKER_PORT)
+    att.add_argument("--port", type=port_number, default=ATTACKER_PORT)
     att.set_defaults(func=cmd_attacker)
     return parser
 
@@ -152,8 +165,16 @@ def main(argv=None):
     try:
         return args.func(args)
     except OSError as exc:
-        print("error: %s" % exc, file=sys.stderr)
+        if exc.errno == errno.EADDRINUSE:
+            port = getattr(args, "port", None)
+            print("error: port %s on %s is already in use. Stop the other program or pass --port."
+                  % (port if port is not None else "", LOOPBACK), file=sys.stderr)
+        else:
+            print("error: %s" % exc, file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

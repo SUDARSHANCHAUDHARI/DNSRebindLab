@@ -41,6 +41,8 @@ What the demo does, per scenario:
 
 The browser here is a small Python stand-in, not a real one. Real browsers cache DNS longer than the TTL and need the page and the victim on the same port, so a real attack takes more work. The attacker page explains this.
 
+Ports must be 0 to 65535 (`0` picks a free one). If a port is taken, the command says so and exits with 1. Ctrl-C stops `dns`, `victim` and `attacker` with exit 0, and stops a running `demo` with exit 130. Every server shuts down when the command ends, so no process or open port is left behind, and you can run `demo` as many times in a row as you like. `python3 lab.py --version` prints the version, and `./lab.py` works because the script is executable.
+
 To query the DNS server yourself, run `python3 lab.py dns`, then run `dig +norecurse -p 5380 @127.0.0.1 rebind.lab.test` twice and compare the answers.
 
 ## Requirements
