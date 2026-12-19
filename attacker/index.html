@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DNSRebindLab: the attacker's side</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--text:#e6edf3;--muted:#8b949e;--bad:#f85149;--good:#3fb950;--accent:#58a6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:820px;margin:0 auto;padding:28px}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:16px;margin:26px 0 8px}
+.sub{color:var(--muted)}
+.banner{border:1px solid var(--line);border-left:4px solid var(--accent);background:var(--panel);border-radius:6px;padding:10px 14px;margin:16px 0}
+ol,ul{padding-left:22px}
+li{margin:6px 0}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+code{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:0 5px}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px;overflow:auto}
+table{border-collapse:collapse;width:100%;margin:8px 0}
+th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;font-size:13px}
+th{background:var(--panel);color:var(--muted);font-weight:500}
+.bad{color:var(--bad)}.good{color:var(--good)}
+</style>
+</head>
+<body>
+<main>
+  <h1>DNS rebinding, from the attacker's side</h1>
+  <div class="sub">Part of DNSRebindLab. This page is served from 127.0.0.1 and is only an explanation.</div>
+  <div class="banner">Safe use: the lab only runs on 127.0.0.1 and never contacts another machine. Use these ideas to test services you own, not anyone else's.</div>
+
+  <h2>The idea</h2>
+  <p>A browser decides what a web page may read by its <b>origin</b>: scheme, host name and port. It does not check which IP address the name points to. If the attacker controls the DNS for a name, they can point that name at a different address after the page has loaded. The page is still "same origin" with itself, but its requests now go somewhere else, such as a service on the user's own machine.</p>
+
+  <h2>The steps</h2>
+  <ol>
+    <li>The user opens <code>http://rebind.lab.test:PORT/</code>. The attacker's DNS server answers with the attacker's server address and a very short TTL. The page and its script load.</li>
+    <li>The script waits until the cached DNS answer expires, then sends a request to its own origin, <code>/secret</code>.</li>
+    <li>The browser asks DNS again. This time the attacker's server answers <code>127.0.0.1</code> with TTL 0.</li>
+    <li>The browser connects to <code>127.0.0.1</code>. The request still says <code>Host: rebind.lab.test:PORT</code>.</li>
+    <li>A local service that does not look at the Host header answers. The browser sees "same origin" and lets the script read the reply. The data goes to the attacker.</li>
+  </ol>
+
+  <h2>What the lab's DNS server answers</h2>
+  <table>
+    <tr><th>Query for rebind.lab.test</th><th>Answer</th><th>TTL</th></tr>
+    <tr><td>1st</td><td>192.0.2.10 (documentation address, never contacted)</td><td>1</td></tr>
+    <tr><td>2nd and after</td><td>127.0.0.1</td><td>0</td></tr>
+    <tr><td>any other name</td><td>NXDOMAIN</td><td>-</td></tr>
+  </table>
+  <p>Try it yourself with <code>python3 lab.py dns</code>, then run <code>dig +norecurse -p 5380 @127.0.0.1 rebind.lab.test</code> twice.</p>
+
+  <h2>The script the attacker would run</h2>
+<pre>// runs inside the page loaded from http://rebind.lab.test:PORT/
+await new Promise(r =&gt; setTimeout(r, 1500));      // let the first DNS answer expire
+const reply = await fetch("/secret");                // same origin, so the reply is readable
+const data = await reply.text();                     // the attacker could now send this away</pre>
+
+  <h2>Why the real attack is harder than the lab</h2>
+  <ul>
+    <li>Browsers cache DNS answers for longer than the TTL, so real attacks wait or use tricks such as several A records.</li>
+    <li>The attacker's page and the victim service must use the same port, because the port is part of the origin.</li>
+    <li>Some browsers block requests from public names to private addresses.</li>
+  </ul>
+  <p>The scripted demo (<code>python3 lab.py demo</code>) stands in for the browser so you can see the DNS answers and the Host header without any of that.</p>
+
+  <h2>Defenses</h2>
+  <table>
+    <tr><th>Defense</th><th>Why it works</th><th>Lab result</th></tr>
+    <tr><td>Check the <code>Host</code> header against an allowlist</td><td>The rebound request says <code>rebind.lab.test</code>, not <code>127.0.0.1</code> or <code>localhost</code></td><td class="good">403</td></tr>
+    <tr><td>Require an auth token</td><td>The attacker's script does not know the token</td><td class="good">401</td></tr>
+    <tr><td>Neither</td><td>The service trusts "it came from my own machine"</td><td class="bad">200, data leaks</td></tr>
+  </table>
+  <p>Also: do not rely on binding to localhost as your only protection, and prefer HTTPS with proper certificates, since a certificate for the wrong name stops the connection.</p>
+</main>
+</body>
+</html>

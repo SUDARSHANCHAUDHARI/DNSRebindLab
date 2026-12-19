@@ -22,13 +22,26 @@ DNS rebinding tricks a browser into sending requests to a local service under an
 ## Usage
 
 ```bash
-python3 lab.py demo               # scripted attack, with and without defenses
-python3 lab.py dns                # run only the DNS server
-python3 lab.py victim --host-check --token secret   # run only the victim service
+python3 lab.py demo               # scripted attack: no defenses, Host check, auth token
+python3 lab.py dns                # run only the DNS server (default port 5380)
+python3 lab.py victim --host-check --token secret   # run only the victim service (default port 8081)
+python3 lab.py attacker           # serve the attacker explainer page (default port 8082)
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-The demo needs no root and no network. The lab hostname is `rebind.lab.test`, resolved by the lab's own DNS server only.
+The demo needs no root and no network. It takes about 4 seconds because it waits for a DNS TTL three times.
+
+What the demo does, per scenario:
+
+1. A stand-in browser asks the lab DNS server for `rebind.lab.test` and gets `192.0.2.10` with TTL 1. That is a documentation address. The lab never connects to it.
+2. It waits for the TTL to run out and asks again. The answer is now `127.0.0.1` with TTL 0.
+3. It requests `/secret` from the victim with `Host: rebind.lab.test:<port>`.
+4. With no defenses the victim answers 200 and the data leaks. With the Host allowlist it answers 403. With a token it answers 401.
+5. A normal local request (`Host: 127.0.0.1:<port>`) still gets 200 in every scenario.
+
+The browser here is a small Python stand-in, not a real one. Real browsers cache DNS longer than the TTL and need the page and the victim on the same port, so a real attack takes more work. The attacker page explains this.
+
+To query the DNS server yourself, run `python3 lab.py dns`, then run `dig +norecurse -p 5380 @127.0.0.1 rebind.lab.test` twice and compare the answers.
 
 ## Requirements
 
